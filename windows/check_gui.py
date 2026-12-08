@@ -1362,6 +1362,95 @@ class ConstructionChecks(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_real_tk_field_edit_drives_send_button_hint_and_revert(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from gui_protocol import TEXT_LIMIT
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest("Tk display unavailable: " + type(error).__name__)
+        root.withdraw()
+        try:
+            with tempfile.TemporaryDirectory() as temp, patch("pathlib.Path.home", return_value=Path(temp)):
+                app = gui.Application(root, tk, ttk, Mock())
+                session = gui_controller.Session("chats", {})
+                app.session = session
+                app.prepare_run_view("chats", 1)
+
+                def show(text, options=()):
+                    review = frame(session.run, "review", {"kind": "chat", "context": "Question",
+                                                            "text": text, "options": list(options)})
+                    app.handle_frame(review)
+                    return review
+
+                def answer():
+                    response = session.outgoing.get_nowait()
+                    return response["id"], response["payload"]
+
+                def retype(text):
+                    app.letter.delete("1.0", "end")
+                    app.letter.insert("1.0", text)
+                    root.update()  # Tk delivers <<Modified>> from its event queue.
+
+                review = show("Ответ")
+                self.assertEqual(str(app.decision_hint["text"]),
+                                 "Текст можно поправить прямо в поле, уйдёт то, что в нём.")
+                self.assertFalse(app.revert.winfo_manager())
+                app.letter.insert("end", "!")
+                root.update()
+                self.assertEqual(str(app.decision_hint["text"]), "Текст изменён, уйдёт в таком виде.")
+                self.assertTrue(app.revert.winfo_manager())
+                self.assertEqual(str(app.yes["state"]), "normal")
+                # Every later keystroke is followed too, not only the first change.
+                app.letter.insert("end", "!")
+                root.update()
+                self.assertTrue(app.revert.winfo_manager())
+                # An empty field cannot be sent: the button is off and the hint says why.
+                retype("  \n")
+                self.assertEqual(str(app.yes["state"]), "disabled")
+                self.assertIn("Поле пустое", str(app.decision_hint["text"]))
+                app.approve()
+                self.assertTrue(session.outgoing.empty())
+                # Over the protocol limit: off as well, so the worker never gets an invalid decision.
+                retype("я" * (TEXT_LIMIT + 1))
+                self.assertEqual(str(app.yes["state"]), "disabled")
+                self.assertIn(str(TEXT_LIMIT + 1), str(app.decision_hint["text"]))
+                self.assertFalse(app.answer_with_field("yes"))
+                self.assertTrue(session.outgoing.empty())
+                retype("я" * TEXT_LIMIT)
+                self.assertEqual(str(app.yes["state"]), "normal")
+                # «Вернуть исходный» puts the reviewed text back and sends a plain «yes».
+                app.revert.invoke()
+                self.assertEqual(app.letter.get("1.0", "end-1c"), "Ответ")
+                root.update()
+                self.assertEqual(str(app.decision_hint["text"]),
+                                 "Текст можно поправить прямо в поле, уйдёт то, что в нём.")
+                self.assertFalse(app.revert.winfo_manager())
+                self.assertEqual(str(app.yes["state"]), "normal")
+                app.approve()
+                self.assertEqual(answer(), (review["id"], {"action": "yes", "text": ""}))
+                self.assertFalse(app.revert.winfo_manager())
+                # A request to AI over the limit is not sent either.
+                review = show("Ответ")
+                app.instruction.insert(0, "я" * (TEXT_LIMIT + 1))
+                app.refine()
+                self.assertTrue(session.outgoing.empty())
+                self.assertIn("слишком длинная", app.status.get())
+                # A chat with buttons stays read-only: no revert, no edit hint.
+                app.respond("no")
+                answer()
+                show("Да", options=("Да", "Нет"))
+                self.assertEqual(str(app.letter["state"]), "disabled")
+                self.assertEqual(str(app.decision_hint["text"]), "Уйдёт вариант из поля выше.")
+                app.option.current(1)
+                app.select_option()
+                root.update()
+                self.assertFalse(app.revert.winfo_manager())
+                self.assertEqual(str(app.decision_hint["text"]), "Уйдёт вариант из поля выше.")
+        finally:
+            root.destroy()
+
 
 class RoundedImageChecks(unittest.TestCase):
     def test_rounded_rows_keep_surface_corners_fill_and_outline(self):

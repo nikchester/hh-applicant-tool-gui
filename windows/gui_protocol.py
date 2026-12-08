@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 VERSION = 1
 MAX_FRAME = 1024 * 1024
+TEXT_LIMIT = 50000  # Longest text a review decision may carry.
 ACTIONS = frozenset({"hh_login", "chatgpt_login", "models", "resumes", "preview", "apply", "auto", "chats"})
 # Fixed texts for the "retry" event: the worker sends only the key, never free text.
 RETRY_NOTICES = {
@@ -214,7 +215,7 @@ class ReviewAdapter:
                                    "context": context, "options": list(options)})
         allowed = {"yes", "no", "stop", "edit", "manual"}
         if (set(result) != {"action", "text"} or result["action"] not in allowed
-                or not isinstance(result["text"], str) or len(result["text"]) > 50000):
+                or not isinstance(result["text"], str) or len(result["text"]) > TEXT_LIMIT):
             raise ProtocolError("Invalid decision")
         if result["action"] == "stop":
             raise Cancelled
