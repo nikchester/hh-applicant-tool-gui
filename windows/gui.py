@@ -3,7 +3,7 @@
 import functools
 import sys
 
-from gui_protocol import LETTER_REJECTIONS, LETTER_REVISION_FAILURES, RETRY_NOTICES
+from gui_protocol import LETTER_REJECTIONS, LETTER_REVISION_FAILURES, RETRY_NOTICES, TEXT_LIMIT
 
 
 APP_TITLE = "Автоотклики HH"
@@ -1163,6 +1163,7 @@ class Application:
         # The reviewed text is edited in place (#17): read-only until a review allows it.
         frame, self.letter = self.text_box(work, 7)
         self.make_reviewable(self.letter)
+        self.letter.bind("<<Modified>>", self.update_field_state)
         frame.grid(row=3, column=0, sticky="nsew", pady=(2, 6))
 
         self.decision = decision = ttk.Frame(work)
@@ -1172,6 +1173,8 @@ class Application:
         self.no = ttk.Button(decision, text="Пропустить", command=lambda: self.respond("no"))
         self.yes.pack(side="left")
         self.no.pack(side="left", padx=6)
+        # Shown only while the field differs from the reviewed text.
+        self.revert = ttk.Button(decision, text="Вернуть исходный", command=self.revert_text)
         self.decision_hint = ttk.Label(decision, style="Hint.TLabel")
         self.decision_hint.pack(side="left", padx=6)
 
@@ -1568,6 +1571,7 @@ class Application:
         for button in self.review_buttons:
             button.configure(state="disabled")
         self.set_letter_editable(False)  # Keeps the text: after «Отправить» it shows what went.
+        self.show_revert(False)
         self.credential.delete(0, "end")
         self.instruction.delete(0, "end")
         self.option.configure(values=())
@@ -1841,14 +1845,58 @@ class Application:
 
     def refine(self):
         if str(self.edit["state"]) == "normal" and self.instruction.get().strip():
+            if len(self.instruction.get()) > TEXT_LIMIT:
+                self.say(f"Просьба к AI слишком длинная: можно не больше {TEXT_LIMIT} символов.", "warning")
+                return
             self.answer_with_field("edit", self.instruction.get())
 
     def edited_text(self):
         """The big field if the person changed it during this review (#17), else None."""
-        if self.review_shown is None or not self.letter.edit_modified():
+        if self.review_shown is None:
             return None
         text = self.letter.get("1.0", "end-1c")
         return None if text == self.review_shown[2] else text
+
+    @staticmethod
+    def field_problem(text):
+        """Why the reviewed field cannot be sent as it is, or None."""
+        if not text.strip():
+            return "Поле пустое. Напиши текст или нажми «Пропустить»."
+        if len(text) > TEXT_LIMIT:
+            return f"Текст слишком длинный: {len(text)} символов, можно не больше {TEXT_LIMIT}."
+        return None
+
+    def update_field_state(self, _event=None):
+        """Follow edits of the reviewed field (#17): the send button, the hint and «Вернуть исходный»."""
+        if self.letter.edit_modified():
+            self.letter.edit_modified(False)  # Tk reports only the first change until the flag is reset.
+        if (self.review_shown is None or self.review_options
+                or str(self.letter["state"]) != "normal"):
+            return
+        text = self.letter.get("1.0", "end-1c")
+        changed = text != self.review_shown[2]
+        problem = self.field_problem(text)
+        self.yes.configure(state="disabled" if problem else "normal")
+        self.decision_hint.configure(text=problem or ("Текст изменён, уйдёт в таком виде." if changed else
+                                                      "Текст можно поправить прямо в поле, уйдёт то, что в нём."))
+        self.show_revert(changed)
+
+    def show_revert(self, shown):
+        revert = getattr(self, "revert", None)
+        if revert is None:
+            return
+        if shown and not revert.winfo_manager():
+            revert.pack(side="left", padx=6, before=self.decision_hint)
+        elif not shown:
+            revert.pack_forget()
+
+    def revert_text(self):
+        """Put the reviewed text back; Ctrl+Z can still bring the edit back."""
+        if self.review_shown is None or str(self.letter["state"]) != "normal":
+            return
+        self.letter.delete("1.0", "end")
+        self.letter.insert("1.0", self.review_shown[2])
+        self.update_field_state()
 
     def answer_with_field(self, action, text=""):
         """Answer the review with `action` for the text now in the big field (#17).
@@ -1860,8 +1908,9 @@ class Application:
         edited = self.edited_text()
         if edited is None or self.session is None:
             return self.respond(action, text)
-        if not edited.strip():
-            self.say("Поле пустое. Напиши текст или нажми «Пропустить».", "warning")
+        problem = self.field_problem(edited)
+        if problem:
+            self.say(problem, "warning")
             return False
         if self.review_options and edited not in self.review_options:
             self.say("Здесь можно отправить только один из вариантов в списке.", "warning")
@@ -2461,10 +2510,10 @@ class Application:
             self.yes.configure(state="normal")
             self.no.configure(state="normal")
             # The text is edited right in the big field (#17); a chat with buttons takes only a button.
-            self.set_letter_editable(not bare and not options)
+            self.set_letter_editable(payload["text"] != "" and not options)
             self.decision_hint.configure(text="Отклик уйдёт без письма." if bare else
-                                         "Уйдёт вариант из поля выше." if options else
-                                         "Можно исправить прямо в поле: уйдёт то, что в нём написано.")
+                                         "Уйдёт вариант из поля выше." if options else "")
+            self.update_field_state()  # The hint, and no send for an empty or too long text.
             what = "ответ" if chat else "письмо"
             self.refine_label.configure(text=f"Попроси AI переписать {what} (работодатель не увидит просьбу):")
             self.edit_hint.configure(text=f"После просьбы к AI {what} снова придёт на проверку и сам не отправится.")
