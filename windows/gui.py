@@ -155,12 +155,17 @@ def dark_title_bar(window):
         pass
 
 
+# Stretchable middle of a rounded image, px. Ttk tiles that middle to fill the widget, so a 2-px middle
+# costs tens of thousands of image draws per repaint of a card; 64 px keeps it to a handful.
+ROUNDED_MIDDLE = 64
+
+
 @functools.lru_cache(maxsize=None)
 def rounded_rows(radius, surface, fill, outline=None, width=1):
-    """Pixel rows of a (2r+2)-square rounded rectangle for a 9-slice ttk image element.
+    """Pixel rows of a (2r+2+ROUNDED_MIDDLE)-square rounded rectangle for a 9-slice ttk image element.
     Corners are antialiased against the surface colour: Tk has no rounded widgets of its own.
     Only one corner is sampled and mirrored; the straight edges and the middle are exact."""
-    size, samples = 2 * radius + 2, 4
+    size, samples = 2 * radius + 2 + ROUNDED_MIDDLE, 4
 
     def rgb(colour):
         return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
@@ -399,12 +404,11 @@ class Application:
             self.root.option_add(option, value)
         style.map(".", foreground=[("disabled", DISABLED)])
         style.configure("Page.TFrame", background=PAGE)
-        # Cards are flat: a ttk image element redraws a big widget tile by tile and made the window crawl.
-        # The current card keeps its lime edge, an inner card a thin neutral one.
-        style.configure("Card.TFrame", borderwidth=0)
-        for name, edge in (("CurrentCard", ACCENT), ("InnerCard", BORDER)):
-            style.configure(name + ".TFrame", borderwidth=1, relief="solid", bordercolor=edge,
-                            lightcolor=edge, darkcolor=edge)
+        # Cards: rounded, no outline; the current one gets a lime edge.
+        self.rounded_layout(style, "Card.TFrame", "Frame", CARD_RADIUS, [(None, PAGE, CARD, None)])
+        self.rounded_layout(style, "CurrentCard.TFrame", "Frame", CARD_RADIUS, [(None, PAGE, CARD, ACCENT)])
+        # A card inside a card keeps its shape with a thin outline.
+        self.rounded_layout(style, "InnerCard.TFrame", "Frame", CARD_RADIUS, [(None, CARD, CARD, BORDER)])
         for name in ("Card", "CurrentCard", "InnerCard"):
             style.configure(name + ".TFrame", background=CARD)
         style.configure("Title.TLabel", background=PAGE, font=heavy(20))
@@ -494,7 +498,8 @@ class Application:
         for spec, surface, fill, outline in states:
             key = (radius, surface, fill, outline)
             if key not in images:
-                image = tk.PhotoImage(master=self.root, width=2 * radius + 2, height=2 * radius + 2)
+                side = 2 * radius + 2 + ROUNDED_MIDDLE
+                image = tk.PhotoImage(master=self.root, width=side, height=side)
                 image.put(rounded_rows(radius, surface, fill, outline, width=max(1, radius // 8)))
                 images[key] = image
             specs.append((spec, images[key]))
@@ -504,7 +509,8 @@ class Application:
             padding = (radius // 2 + 1, radius // 3 + 1) if kind in ("Combobox", "Spinbox") else (radius // 3, 2)
             style.element_create(element, "image", default,
                                  *[(spec, image) for spec, image in specs if spec is not None],
-                                 border=radius, padding=padding, sticky="nsew")
+                                 border=radius, padding=padding, sticky="nsew",
+                                 width=2 * radius + 2, height=2 * radius + 2)  # Natural size as before.
         if kind == "Frame":
             style.layout(name, [(element, {"sticky": "nsew"})])
         elif kind == "Button":
@@ -591,7 +597,7 @@ class Application:
         return button
 
     def card(self, parent, style="Card.TFrame"):
-        """Dark card on the black page (Happai pattern)."""
+        """Rounded dark card on the black page (Happai pattern)."""
         card = self.ttk.Frame(parent, style=style, padding=(16, 12, 16, 14))
         card.columnconfigure(0, weight=1)
         return card
