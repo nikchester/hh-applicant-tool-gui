@@ -155,12 +155,17 @@ def dark_title_bar(window):
         pass
 
 
+# Stretchable middle of a rounded image, px. Ttk tiles that middle to fill the widget, so a 2-px middle
+# costs tens of thousands of image draws per repaint of a card; 64 px keeps it to a handful.
+ROUNDED_MIDDLE = 64
+
+
 @functools.lru_cache(maxsize=None)
 def rounded_rows(radius, surface, fill, outline=None, width=1):
-    """Pixel rows of a (2r+2)-square rounded rectangle for a 9-slice ttk image element.
+    """Pixel rows of a (2r+2+ROUNDED_MIDDLE)-square rounded rectangle for a 9-slice ttk image element.
     Corners are antialiased against the surface colour: Tk has no rounded widgets of its own.
     Only one corner is sampled and mirrored; the straight edges and the middle are exact."""
-    size, samples = 2 * radius + 2, 4
+    size, samples = 2 * radius + 2 + ROUNDED_MIDDLE, 4
 
     def rgb(colour):
         return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
@@ -490,7 +495,8 @@ class Application:
         for spec, surface, fill, outline in states:
             key = (radius, surface, fill, outline)
             if key not in images:
-                image = tk.PhotoImage(master=self.root, width=2 * radius + 2, height=2 * radius + 2)
+                side = 2 * radius + 2 + ROUNDED_MIDDLE
+                image = tk.PhotoImage(master=self.root, width=side, height=side)
                 image.put(rounded_rows(radius, surface, fill, outline, width=max(1, radius // 8)))
                 images[key] = image
             specs.append((spec, images[key]))
@@ -500,7 +506,8 @@ class Application:
             padding = (radius // 2 + 1, radius // 3 + 1) if kind in ("Combobox", "Spinbox") else (radius // 3, 2)
             style.element_create(element, "image", default,
                                  *[(spec, image) for spec, image in specs if spec is not None],
-                                 border=radius, padding=padding, sticky="nsew")
+                                 border=radius, padding=padding, sticky="nsew",
+                                 width=2 * radius + 2, height=2 * radius + 2)  # Natural size as before.
         if kind == "Frame":
             style.layout(name, [(element, {"sticky": "nsew"})])
         elif kind == "Button":
